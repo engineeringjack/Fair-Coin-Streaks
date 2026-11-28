@@ -24,16 +24,18 @@ Long runs are an expected mathematical feature of independent fair trials, growi
 
 ## 2. Interactive Web Simulator & Visualizer
 
-Following the visual style and architecture of the CS404 visualizer, this project includes a zero-dependency web simulator and probability visualizer served by Python's standard library (`http.server`):
+**Live Demo:** [https://engineeringjack.github.io/Fair-Coin-Streaks/](https://engineeringjack.github.io/Fair-Coin-Streaks/)
+
+Following the visual style and architecture of the CS404 visualizer, this project includes a zero-dependency web simulator and probability visualizer. It can run **statically on GitHub Pages** (powered by client-side arbitrary-precision `BigInt` DP counting) or served locally by Python's standard library (`http.server`):
 
 ```bash
-# Launch the web simulator
+# Launch the web simulator locally
 python server.py
 # Or specify a custom port:
 python server.py --port 9000
 ```
 
-Then open **http://localhost:8000** in your browser.
+Then open **http://localhost:8000** (or the [GitHub Pages live link](https://engineeringjack.github.io/Fair-Coin-Streaks/)) in your browser.
 
 ### Features:
 1. **Interactive Replay & Playback Controls:**

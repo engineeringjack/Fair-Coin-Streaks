@@ -886,6 +886,146 @@ function attachTrackScrubber(lane) {
 }
 
 /* -------------------------------------------------------------
+ * CLIENT-SIDE MATH & STATIC FALLBACK (FOR GITHUB PAGES / OFFLINE)
+ * ------------------------------------------------------------- */
+
+function countSequencesNoRunBigInt(n, k) {
+  if (k <= 1) return 0n;
+  if (k > n) return 1n << BigInt(n);
+  let dp = new Array(k).fill(0n);
+  dp[1] = 2n;
+  for (let i = 1; i < n; i++) {
+    const nextDp = new Array(k).fill(0n);
+    let sumPrev = 0n;
+    for (let r = 1; r < k; r++) sumPrev += dp[r];
+    nextDp[1] = sumPrev;
+    for (let r = 1; r < k - 1; r++) nextDp[r + 1] = dp[r];
+    dp = nextDp;
+  }
+  let totalNoRun = 0n;
+  for (let r = 1; r < k; r++) totalNoRun += dp[r];
+  return totalNoRun;
+}
+
+function exactProbClient(n, k) {
+  if (k <= 1) return 1.0;
+  if (k > n) return 0.0;
+  const noRun = countSequencesNoRunBigInt(n, k);
+  const total = 1n << BigInt(n);
+  const scale = 1000000000000000n;
+  const ratio = (noRun * scale) / total;
+  return 1 - Number(ratio) / Number(scale);
+}
+
+function computeExactClient(n, k) {
+  const pExact = exactProbClient(n, k);
+  const pmf = {};
+  let eExact = 0;
+  for (let j = 1; j <= n; j++) {
+    const pGeq = exactProbClient(n, j);
+    eExact += pGeq;
+    const pNext = exactProbClient(n, j + 1);
+    const pEqual = Math.max(0, pGeq - pNext);
+    if (pEqual > 1e-6) pmf[j] = pEqual;
+  }
+  const log2n = Math.log2(n);
+  const expectedWindows = k <= n ? (n - k + 1) / Math.pow(2, k - 1) : 0;
+  return {
+    n,
+    k,
+    p_exact: pExact,
+    expected_longest_run: eExact,
+    log2_n: log2n,
+    log2_offset: eExact - log2n,
+    expected_windows: expectedWindows,
+    pmf,
+  };
+}
+
+function generateFlipClient(n, k, customSeq = null) {
+  let seq = "";
+  if (customSeq) {
+    seq = customSeq;
+  } else {
+    for (let i = 0; i < n; i++) seq += Math.random() < 0.5 ? "H" : "T";
+  }
+  const flips = seq.split("");
+  const actualN = flips.length;
+  const runs = [];
+  let currFace = flips[0];
+  let start = 0;
+  for (let i = 1; i <= actualN; i++) {
+    if (i === actualN || flips[i] !== currFace) {
+      const len = i - start;
+      runs.push({
+        face: currFace,
+        start,
+        end: i - 1,
+        length: len,
+        is_at_least_k: len >= k,
+      });
+      if (i < actualN) {
+        currFace = flips[i];
+        start = i;
+      }
+    }
+  }
+  const longestRun = runs.length ? Math.max(...runs.map((r) => r.length)) : 0;
+  const qualifyingRuns = runs.filter((r) => r.is_at_least_k);
+  return {
+    n: actualN,
+    k,
+    flips,
+    runs,
+    longest_run: longestRun,
+    has_streak_k: longestRun >= k,
+    qualifying_runs_count: qualifyingRuns.length,
+  };
+}
+
+function simulateClient(n, k, trials = 10000) {
+  const pExact = exactProbClient(n, k);
+  let countAtLeastK = 0;
+  const hist = {};
+  for (let i = 0; i < trials; i++) {
+    let maxRun = 0;
+    let currRun = 0;
+    let last = -1;
+    for (let j = 0; j < n; j++) {
+      const bit = Math.random() < 0.5 ? 1 : 0;
+      if (bit === last) {
+        currRun++;
+      } else {
+        last = bit;
+        currRun = 1;
+      }
+      if (currRun > maxRun) maxRun = currRun;
+    }
+    hist[maxRun] = (hist[maxRun] || 0) + 1;
+    if (maxRun >= k) countAtLeastK++;
+  }
+  const pSim = countAtLeastK / trials;
+  const stdError = Math.sqrt((pExact * (1 - pExact)) / trials);
+  const absError = Math.abs(pSim - pExact);
+  const within3Se = absError <= 3 * stdError;
+  const histogram = {};
+  for (const [len, cnt] of Object.entries(hist)) {
+    histogram[len] = cnt / trials;
+  }
+  return {
+    n,
+    k,
+    trials,
+    p_sim: pSim,
+    std_error: stdError,
+    p_exact: pExact,
+    abs_error: absError,
+    within_3_se: within3Se,
+    histogram,
+  };
+}
+
+/* -------------------------------------------------------------
  * API & DATA LOADING
  * ------------------------------------------------------------- */
 
@@ -895,33 +1035,47 @@ async function loadExperiment(n, k, customSeq = null) {
   pause();
 
   try {
-    const flipBody = customSeq ? { sequence: customSeq, k } : { n, k };
+    let exact = null;
+    let trial = null;
+    let sim = null;
 
-    // Concurrently fetch backend exact calculations and flip sequences
-    const [resExact, resFlip, resSim] = await Promise.all([
-      fetch("/api/exact", {
+    // Concurrently fetch backend if available, otherwise seamless pure client fallback
+    let useClientMath = false;
+    try {
+      const resExact = await fetch("/api/exact", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ n, k }),
-      }),
-      fetch("/api/flip", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(flipBody),
-      }),
-      fetch("/api/simulate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ n, k, trials: 10000 }),
-      }),
-    ]);
+      });
+      if (resExact.ok) {
+        exact = await resExact.json();
+        const flipBody = customSeq ? { sequence: customSeq, k } : { n, k };
+        const [resFlip, resSim] = await Promise.all([
+          fetch("/api/flip", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(flipBody),
+          }),
+          fetch("/api/simulate", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ n, k, trials: 10000 }),
+          }),
+        ]);
+        if (resFlip.ok) trial = await resFlip.json();
+        if (resSim.ok) sim = await resSim.json();
+      } else {
+        useClientMath = true;
+      }
+    } catch {
+      useClientMath = true;
+    }
 
-    if (!resExact.ok) throw new Error("Backend failed to compute exact probability.");
-    if (!resFlip.ok) throw new Error("Backend failed to generate flip sequence.");
-
-    const exact = await resExact.json();
-    const trial = await resFlip.json();
-    const sim = resSim.ok ? await resSim.json() : null;
+    if (useClientMath || !exact || !trial) {
+      exact = computeExactClient(n, k);
+      trial = generateFlipClient(n, k, customSeq);
+      sim = simulateClient(trial.n, k, 10000);
+    }
 
     state.n = trial.n || n;
     state.k = k;
