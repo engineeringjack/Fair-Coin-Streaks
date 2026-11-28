@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Coin Flip Runs Visualizer</title>
+  <meta name="description" content="Exact probability, sequence replay, and Monte Carlo simulation of long runs in fair coin flips.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23b97c00'/%3E%3Ctext x='8' y='11.5' font-size='10' font-family='sans-serif' font-weight='bold' text-anchor='middle' fill='%23ffffff'%3EH%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-play" viewBox="0 0 20 20"><path d="M6 4.2v11.6a.8.8 0 0 0 1.2.7l9.3-5.8a.8.8 0 0 0 0-1.4L7.2 3.5A.8.8 0 0 0 6 4.2Z" fill="currentColor"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 20 20"><rect x="5" y="4" width="3.4" height="12" rx=".8" fill="currentColor"/><rect x="11.6" y="4" width="3.4" height="12" rx=".8" fill="currentColor"/></symbol>
+    <symbol id="i-step" viewBox="0 0 20 20"><path d="M4.5 5.2v9.6a.7.7 0 0 0 1.1.6l7.2-4.8a.7.7 0 0 0 0-1.2L5.6 4.6a.7.7 0 0 0-1.1.6Z" fill="currentColor"/><rect x="13.8" y="4.5" width="2.2" height="11" rx=".6" fill="currentColor"/></symbol>
+    <symbol id="i-back" viewBox="0 0 20 20"><path d="M15.5 5.2v9.6a.7.7 0 0 1-1.1.6L7.2 10.6a.7.7 0 0 1 0-1.2l7.2-4.8a.7.7 0 0 1 1.1.6Z" fill="currentColor"/><rect x="4" y="4.5" width="2.2" height="11" rx=".6" fill="currentColor"/></symbol>
+    <symbol id="i-reset" viewBox="0 0 20 20"><path d="M4.5 10a5.5 5.5 0 1 0 1.7-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M5.6 2.8v3.6h3.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  </svg>
+
+  <header class="masthead">
+    <h1>Coin flip runs visualizer</h1>
+    <p>In 100 fair coin flips, streaks of 6 occur 80.68% of the time. Watch streaks form and compare against exact theoretical probability.</p>
+  </header>
+
+  <section class="input-panel" aria-label="Experiment parameters">
+    <form id="sim-form" class="numbers-row" novalidate>
+      <label for="numbers" class="field-label">Flips (or custom H/T)</label>
+      <div class="numbers-field">
+        <input id="numbers" name="numbers" type="text" autocomplete="off" spellcheck="false"
+               value="100 flips, streak threshold k = 6"
+               aria-describedby="numbers-hint numbers-error">
+        <button type="submit" class="btn btn-primary" id="sort-btn">New flips</button>
+      </div>
+      <p id="numbers-hint" class="hint">Up to <span id="max-n">500</span> flips. Enter flip count, streak threshold k, or custom H/T string.</p>
+      <p id="numbers-error" class="error" role="alert" hidden></p>
+    </form>
+
+    <div class="presets" role="group" aria-label="Quick presets">
+      <span class="field-label">Presets</span>
+      <div class="preset-buttons">
+        <label class="count-field">
+          <span>Flips</span>
+          <input id="count" type="number" min="10" max="500" value="100" inputmode="numeric">
+        </label>
+        <label class="count-field">
+          <span>Threshold k</span>
+          <input id="threshold-k" type="number" min="2" max="15" value="6" inputmode="numeric">
+        </label>
+        <button type="button" class="btn btn-quiet" data-preset="100-6">100 flips, k=6 (80.7%)</button>
+        <button type="button" class="btn btn-quiet" data-preset="100-5">100 flips, k=5 (97.2%)</button>
+        <button type="button" class="btn btn-quiet" data-preset="50-5">50 flips, k=5 (81.0%)</button>
+        <button type="button" class="btn btn-quiet" data-preset="20-4">20 flips, k=4 (58.9%)</button>
+        <button type="button" class="btn btn-quiet" data-preset="500-8">500 flips, k=8 (85.7%)</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="transport" aria-label="Playback">
+    <div class="transport-buttons">
+      <button type="button" class="btn btn-icon" id="reset-btn" aria-label="Back to start" title="Back to start (R)"><svg aria-hidden="true"><use href="#i-reset"/></svg></button>
+      <button type="button" class="btn btn-icon" id="back-btn" aria-label="Step back one flip" title="Step back (←)"><svg aria-hidden="true"><use href="#i-back"/></svg></button>
+      <button type="button" class="btn btn-play" id="play-btn" aria-label="Play" title="Play / pause (Space)"><svg aria-hidden="true"><use href="#i-play"/></svg><span>Play</span></button>
+      <button type="button" class="btn btn-icon" id="step-btn" aria-label="Step forward one flip" title="Step forward (→)"><svg aria-hidden="true"><use href="#i-step"/></svg></button>
+    </div>
+
+    <label class="speed">
+      <span class="field-label">Speed</span>
+      <input id="speed" type="range" min="1" max="100" value="25">
+      <output id="speed-out" for="speed">25 flips/s</output>
+    </label>
+
+    <div class="timeline">
+      <input id="scrubber" type="range" min="0" max="100" value="0" aria-label="Flip number">
+      <output id="tick-out" for="scrubber">Flip 0 of 100</output>
+    </div>
+  </section>
+
+  <ul class="legend" aria-label="Color key">
+    <li><i class="sw sw-heads"></i>Heads (H)</li>
+    <li><i class="sw sw-tails"></i>Tails (T)</li>
+    <li><i class="sw sw-streak"></i>Streak ≥ k</li>
+    <li><i class="sw sw-exact"></i>Exact P(L_n = j) (outline)</li>
+    <li><i class="sw sw-real"></i>Real distribution (overlaid)</li>
+  </ul>
+
+  <main id="lanes" class="lanes"></main>
+
+  <section class="result" aria-label="Analysis result">
+    <h2>Applied probability analysis</h2>
+    <p id="result-text" class="result-text is-empty">Nothing computed yet.</p>
+  </section>
+
+  <template id="lane-template">
+    <article class="lane">
+      <div class="lane-meta">
+        <h2 class="lane-name"></h2>
+        <p class="lane-how"></p>
+        <p class="lane-big-o"></p>
+        <dl class="lane-stats">
+          <div><dt class="stat-dt-1">Longest streak</dt><dd data-stat="stat1">0</dd></div>
+          <div><dt class="stat-dt-2">Active streak</dt><dd data-stat="stat2">0</dd></div>
+        </dl>
+      </div>
+      <div class="lane-chart">
+        <canvas role="img"></canvas>
+        <div class="lane-progress">
+          <div class="track"><div class="fill"></div></div>
+          <span class="lane-status" data-state="ready">Ready</span>
+        </div>
+      </div>
+    </article>
+  </template>
+
+  <script src="app.js"></script>
+</body>
+</html>
